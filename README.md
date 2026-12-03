@@ -40,8 +40,9 @@ Today there is no way for a web author to request that a navigation open into a
 split tab. The existing navigation targets (`_blank`, `_self`, `_parent`,
 `_top`) cannot express this, and `windowFeatures` only offers `popup`, which
 opens a separate, detached browser window. Without `popup`, `window.open()`
-opens the content as a new full-size tab in the current window, which is the
-only other option available.
+opens the content as a normal new top-level view (a new tab or a new browser
+window, depending on browser and user settings), which is the only other option
+available.
 
 This explainer proposes a way for web authors to *request* that a link open in
 a split tab, alongside the current page.
@@ -53,9 +54,9 @@ a split tab, alongside the current page.
 - Allow the site to express a preference for basic layout aspects of the
   resulting split (which side the new content appears on, and roughly how much
   space it occupies).
-- Degrade gracefully (to an ordinary new tab) when the user agent does not
-  support split tabs, or when the user agent decides a split is not
-  appropriate.
+- Degrade gracefully (as if `split` had not been requested — e.g. a normal new
+  tab or browser window, per user settings) when the user agent does not support
+  split tabs, or when the user agent decides a split is not appropriate.
 
 ## Non-Goals
 
@@ -115,8 +116,8 @@ configured by `splitposition`/`splitsize`.
 
 | Feature | Value | Meaning | New? |
 | --- | --- | --- | --- |
-| *(none)* | — | Default. With an empty or absent feature string, the content opens as a new full-size tab in the current window. | |
-| `popup` | boolean | Open the content in a separate, detached browser window ("popup") instead of a tab. | |
+| *(none)* | — | Default. With an empty or absent feature string, the content opens normally according to browser and user settings (typically a new tab in the current window, or a new browser window). | |
+| `popup` | boolean | Open the content in a separate, detached browser window ("popup") instead of a normal tab or browser window. | |
 | `width` / `innerWidth` | integer CSS pixels | Requested viewport width of the popup. Only applies when a popup is requested. | |
 | `height` / `innerHeight` | integer CSS pixels | Requested viewport height of the popup. Only applies when a popup is requested. | |
 | `left` / `screenX` | integer CSS pixels | Requested screen x-position of the popup. Only applies when a popup is requested. | |
@@ -188,11 +189,14 @@ window.open("https://www.example.com", "_blank", "split,noopener");
   `splitposition`, and/or `splitsize` entirely — for example on a narrow
   window, on mobile, or based on user settings. It may also clamp `splitsize`
   to a usable range.
-- **Fallback.** When a split is not created, the navigation opens as an
-  ordinary new tab (not a popup window, and not a new browser window). The one
-  exception: if the author specified both `split` and `popup`, and the split is
-  not created, the fallback is a popup, since that is what the author asked for
-  otherwise.
+- **Fallback.** When a split is not created, the user agent acts as if `split`
+  had not been requested: the navigation opens normally according to browser
+  and user settings (typically a new tab or a new browser window, rather than
+  a popup). The one exception: if the author specified both `split` and
+  `popup`, and the split is not created, the fallback is a popup, since that is
+  what the author asked for otherwise. (For browsers that do not implement this
+  proposal at all, see [Legacy fallback](#legacy-fallback-and-mitigation)
+  below.)
 - **`close()` works and collapses the split.** The view was opened by script,
   so it is script-closable, and `newWindow.close()` behaves as it would for a
   popup or a script-opened tab. Closing the split view should end the split and
@@ -201,13 +205,14 @@ window.open("https://www.example.com", "_blank", "split,noopener");
   `window.close()`. This needs no new API and no spec change; it follows from
   `close()` already working on script-opened top-level views. The resulting
   layout is up to the user agent.
-- **If the window is already split, the request falls back to a new tab.** When
+- **If the window is already split, the request falls back normally.** When
   the page making the request is itself already in a split — whether the user
   created it or a previous `split` call did — this proposal does not define a
   way to replace the other side, since that would evict content the user
-  deliberately placed there. The navigation opens as an ordinary new tab
-  instead. A page that wants to update a split it opened can navigate or
-  `postMessage` the handle it already has (but see
+  deliberately placed there. The navigation falls back as described above (e.g.
+  a new tab or browser window, per user settings) instead. A page that wants to
+  update a split it opened can navigate or `postMessage` the handle it already
+  has (but see
   [Reusing a split after a COOP navigation](#reusing-a-split-after-a-coop-navigation)).
 - **Named targets take precedence.** As today, if the `target` parameter names
   an existing navigable, that navigable is navigated and the window features
@@ -229,13 +234,25 @@ returns **true**. In other words, on today's browsers
 `window.open(url, "_blank", "split")` opens a **popup window**, which
 might not be the desired fallback.
 
-Authors can opt out of that explicitly, because an explicit `popup=0` short-
-circuits the popup check:
+Authors can opt out of that explicitly, because an explicit false `popup`
+feature short-circuits the popup check. Because
+[parsing a boolean feature](https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-window-open-features-parse-boolean)
+returns `false` for any value other than `""`, `"yes"`, `"true"`, or a non-zero
+integer, `popup=0`, `popup=false`, `popup=no`, or `popup=split` all work
+(paired with `,split`):
 
 ```js
-// Split tab where supported; ordinary tab everywhere else.
+// Split tab where supported; normal tab/window (per user settings) everywhere else.
+window.open("https://www.example.com", "_blank", "popup=0,split");
+// Equivalently:
 window.open("https://www.example.com", "_blank", "popup=0,split");
 ```
+
+Note: because `"split"` also parses as `false` under the boolean-feature rules
+above, an alternative design under consideration is to recognize `popup=split`
+directly in the spec — giving the desired non-popup fallback on legacy browsers
+without a separate `popup=0` workaround (at the cost of overloading `popup`
+with a non-boolean value). See [Open Questions](#open-questions).
 
 
 ### Pros
@@ -327,9 +344,10 @@ are.
   Note that this makes the declarative default the opposite of the imperative
   one, which follows from each surface keeping its established behavior.
 - **Fallback behavior.** A browser that does not know the attribute ignores it,
-  and the link opens as an ordinary new tab. The `popup=0` workaround described
-  above is not needed here, because an unknown attribute does nothing, whereas
-  an unknown feature string implies a popup.
+  and the link opens normally (e.g. a new tab or browser window, per browser
+  and user settings). The `popup=0` / `popup=false` workaround described above
+  is not needed here, because an unknown attribute does nothing, whereas an
+  unknown feature string implies a popup.
 - **User activation.** Following a link is a user gesture, so these navigations
   are subject to the same popup blocking rules as any other, with no special
   casing.
@@ -411,7 +429,8 @@ There are two separate aspects of feature detection to distinguish:
      now may be wide enough later), so a boolean read at page load is easily
      stale.
    - The request/fallback model above means authors mostly do not need it: the
-     call is safe to make unconditionally, and falls back to a normal tab.
+     call is safe to make unconditionally, and falls back to normal opening
+     behavior (e.g. a new tab or browser window, per user settings).
 
    If a compelling use case for outcome detection appears, options that leak less
    include a CSS media feature, or reporting only after a user gesture. In any case,
@@ -466,7 +485,8 @@ doesn't match the opener's (for example, many large sites send
 `same-origin-allow-popups`). That forces a browsing context group switch, which
 by design clears the target name and leaves the opener's handle reporting
 `closed`. A later request by that name then opens a new view instead, which in
-an already-split window is an ordinary tab.
+an already-split window falls back normally (e.g. an ordinary tab or browser
+window, per user settings).
 
 This is existing COOP behavior, identical to what happens with popups and tabs
 today, and is intentional: COOP exists to sever exactly this relationship. This
@@ -523,8 +543,15 @@ See also the [Security and Privacy Questionnaire](#security-and-privacy-question
 
 - **Naming.** `split` / `splitposition` / `splitsize` are placeholders.
   Alternatives: `splittab`, `splitside`, `splitratio`, `splitwidth`.
-- **`popup=0` ergonomics.** Should the spec do something to make the legacy
-  fallback less error-prone, or is documenting `"popup=0,split"` sufficient?
+- **`popup=0` ergonomics / `popup=split`.** Should the spec do something to
+  make the legacy fallback less error-prone, or is documenting `"popup=0,split"`
+  / `"popup=false,split"` sufficient? One option is to accept `popup=split` as
+  syntax for requesting a split: because existing browsers parse `"split"` as
+  `false` under the boolean-feature rules, `window.open(url, "_blank",
+  "popup=split")` would automatically fall back to a non-popup tab/window on
+  legacy browsers. On the other hand, overloading `popup` with a non-boolean
+  value may be confusing, and cannot by itself express "split if possible,
+  otherwise fall back to a popup" (which `"split,popup"` supports).
 - **Opener controls.** The opener is preserved by default (see
   [Behavior](#behavior)). Are the existing controls — `noopener` for the
   opener's choice, `Cross-Origin-Opener-Policy` for the openee's — sufficient,
@@ -534,8 +561,8 @@ See also the [Security and Privacy Questionnaire](#security-and-privacy-question
   browsers support stacked splits? Should the values instead be logical
   (`inline-start` / `inline-end` / `block-start` / `block-end`) so they respect
   writing mode and directionality?
-- **Existing splits.** A request from an already-split window falls back to a
-  new tab (see [Behavior](#behavior)). Is that too strict? A page arguably
+- **Existing splits.** A request from an already-split window falls back
+  normally (see [Behavior](#behavior)). Is that too strict? A page arguably
   should be allowed to replace a split *it* opened and still holds a handle to,
   though it can already do that by navigating the handle. Relatedly, on user
   agents that support three or more panes, should a second request add a pane
@@ -601,7 +628,8 @@ Yes, limited: a page can *request* that a new tab open as a split alongside it,
 with a position and size hint. Mitigations:
 
 - Requires user activation; subject to normal popup blocking.
-- The user agent may ignore the request; fallback is an ordinary new tab.
+- The user agent may ignore the request; fallback is normal non-popup opening
+  behavior (e.g. a new tab or browser window, per user settings).
 - Only honored when the opener is the active tab in a normal browser window
   and is not already split (user-placed splits are never replaced).
 - `splitsize` is clamped (10–90% in Chromium).
