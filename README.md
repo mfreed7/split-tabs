@@ -1,7 +1,7 @@
 # Opening links in a split tab
 
 Authors: [Mason Freed](https://github.com/mfreed7) (@mfreed7)  
-Last updated: Nov 111, 2026
+Last updated: Dec 3, 2026
 
 Based on, and with credit to, the original explainer
 ["Allow target navigation at split tab"](https://github.com/MicrosoftEdge/MSEdgeExplainers/blob/main/SplitTab/NavigationInSplitTab/explainer.md)
